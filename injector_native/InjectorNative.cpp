@@ -141,19 +141,6 @@ int wmain(int argc, wchar_t *argv[])
 		return GetLastError();
 	}
 
-	// Check process architecture
-	BOOL remote_is_wow64 = FALSE;
-	IsWow64Process(remote_process, &remote_is_wow64);
-#ifndef _WIN64
-	if (remote_is_wow64 == FALSE)
-#else
-	if (remote_is_wow64 != FALSE)
-#endif
-	{
-		wprintf(L"\nProcess architecture does not match injection tool! Cannot continue.\n");
-		return ERROR_IMAGE_MACHINE_TYPE_MISMATCH;
-	}
-
 	loading_data arg;
 #if 0
 	GetCurrentDirectoryW(MAX_PATH, arg.load_path);
