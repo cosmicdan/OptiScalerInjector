@@ -11,6 +11,7 @@
 #include <sddl.h>
 #include <AclAPI.h>
 #include <TlHelp32.h>
+#include <filesystem>
 
 struct loading_data
 {
@@ -88,13 +89,39 @@ static DWORD WINAPI loading_thread_func(loading_data *arg)
 	return ERROR_SUCCESS;
 }
 
+std::wstring get_exe_name()
+{
+	std::vector<wchar_t> buffer(MAX_PATH);
+	GetModuleFileNameW(NULL, buffer.data(), buffer.size());
+	std::filesystem::path fullPath(buffer.data());
+	return fullPath.stem();
+}
+
 int wmain(int argc, wchar_t *argv[])
 {
-	if (argc != 2)
+	if (argc != 3)
 	{
-		wprintf(L"usage: %s <exe name>\n", argv[0]);
+		wprintf(L"Usage: %s <exe-name> <dll-to-inject>\n", get_exe_name().c_str());
 		return 0;
 	}
+
+	// Ensure the DLL exists
+	if (!std::filesystem::exists(argv[2]))
+	{
+		wprintf(L"DLL not found: %s \n", argv[2]);
+		return ERROR_FILE_NOT_FOUND;
+	}
+	
+	// Verify DLL can be read
+	loading_data arg;
+	wcscpy_s(arg.load_path, argv[2]);
+	if (GetFileAttributesW(arg.load_path) == INVALID_FILE_ATTRIBUTES)
+	{
+		wprintf(L"Unable to read DLL at \"%s\", permission issue?\n", arg.load_path);
+		return ERROR_FILE_INVALID;
+	}
+	// Make sure the DLL has permissions set up for 'ALL_APPLICATION_PACKAGES'
+	update_acl_for_uwp(arg.load_path);
 
 	// Attach to running process by PID
 	DWORD pid = wcstoul(argv[1], nullptr, 0);
@@ -140,27 +167,6 @@ int wmain(int argc, wchar_t *argv[])
 		wprintf(L"\nFailed to open target application process!\n");
 		return GetLastError();
 	}
-
-	loading_data arg;
-#if 0
-	GetCurrentDirectoryW(MAX_PATH, arg.load_path);
-#else
-	// Use module directory, since current directory points to target executable directory when drag'n'dropping a target executable onto the injector
-	GetModuleFileNameW(nullptr, arg.load_path, MAX_PATH);
-	if (wchar_t *const load_path_filename = wcsrchr(arg.load_path, L'\\'))
-		*load_path_filename = '\0';
-#endif
-	wcscat_s(arg.load_path, L"\\");
-	// TODO: Replace with an arg rather than hard-coded DLL
-	wcscat_s(arg.load_path, L"OptiScaler.dll");
-	if (GetFileAttributesW(arg.load_path) == INVALID_FILE_ATTRIBUTES)
-	{
-		wprintf(L"\nFailed to find DLL at \"%s\"!\n", arg.load_path);
-		return ERROR_FILE_NOT_FOUND;
-	}
-
-	// Make sure the DLL has permissions set up for 'ALL_APPLICATION_PACKAGES'
-	update_acl_for_uwp(arg.load_path);
 
 	// This happens to work because kernel32.dll is always loaded to the same base address, so the address of 'LoadLibrary' is the same in the target application and the current one
 	arg.GetLastError = GetLastError;
