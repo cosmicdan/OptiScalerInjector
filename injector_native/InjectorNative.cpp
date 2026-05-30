@@ -1,6 +1,8 @@
 /*
  * Copyright (C) 2014 Patrick Mours
  * SPDX-License-Identifier: BSD-3-Clause
+ * Additional (C) Daniel "CosmicDan" Connolly with following changes:
+ *  - Removed ReShade-specific stuff
  */
 
 #include <stdio.h>
@@ -10,15 +12,11 @@
 #include <AclAPI.h>
 #include <TlHelp32.h>
 
-#define RESHADE_LOADING_THREAD_FUNC 1
-
 struct loading_data
 {
 	WCHAR load_path[MAX_PATH] = L"";
 	decltype(&GetLastError) GetLastError = nullptr;
 	decltype(&LoadLibraryW) LoadLibraryW = nullptr;
-	const WCHAR env_var_name[30] = L"RESHADE_DISABLE_LOADING_CHECK";
-	const WCHAR env_var_value[2] = L"1";
 	decltype(&SetEnvironmentVariableW) SetEnvironmentVariableW = nullptr;
 };
 
@@ -83,15 +81,12 @@ static void update_acl_for_uwp(LPWSTR path)
 	LocalFree(sd);
 }
 
-#if RESHADE_LOADING_THREAD_FUNC
 static DWORD WINAPI loading_thread_func(loading_data *arg)
 {
-	arg->SetEnvironmentVariableW(arg->env_var_name, arg->env_var_value);
 	if (arg->LoadLibraryW(arg->load_path) == NULL)
 		return arg->GetLastError();
 	return ERROR_SUCCESS;
 }
-#endif
 
 int wmain(int argc, wchar_t *argv[])
 {
@@ -132,7 +127,7 @@ int wmain(int argc, wchar_t *argv[])
 			Sleep(1); // Sleep a bit to not overburden the CPU
 		}
 
-		wprintf(L"Found a matching process with PID %lu! Injecting ReShade ... ", pid);
+		wprintf(L"Found a matching process with PID %lu! Injecting... ", pid);
 
 		// Wait just a little bit for the application to initialize
 		Sleep(50);
@@ -169,11 +164,11 @@ int wmain(int argc, wchar_t *argv[])
 		*load_path_filename = '\0';
 #endif
 	wcscat_s(arg.load_path, L"\\");
-	wcscat_s(arg.load_path, remote_is_wow64 ? L"ReShade32.dll" : L"ReShade64.dll");
-
+	// TODO: Replace with an arg rather than hard-coded DLL
+	wcscat_s(arg.load_path, L"OptiScaler.dll");
 	if (GetFileAttributesW(arg.load_path) == INVALID_FILE_ATTRIBUTES)
 	{
-		wprintf(L"\nFailed to find ReShade at \"%s\"!\n", arg.load_path);
+		wprintf(L"\nFailed to find DLL at \"%s\"!\n", arg.load_path);
 		return ERROR_FILE_NOT_FOUND;
 	}
 
@@ -185,24 +180,14 @@ int wmain(int argc, wchar_t *argv[])
 	arg.LoadLibraryW = LoadLibraryW;
 	arg.SetEnvironmentVariableW = SetEnvironmentVariableW;
 
-#if RESHADE_LOADING_THREAD_FUNC
 	const auto loading_thread_func_size = 256; // An estimate of the size of the 'loading_thread_func' function
-#else
-	const auto loading_thread_func_size = 0;
-#endif
 	const auto load_param = VirtualAllocEx(remote_process, nullptr, loading_thread_func_size + sizeof(arg), MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
-#if RESHADE_LOADING_THREAD_FUNC
 	const auto loading_thread_func_address = static_cast<LPBYTE>(load_param) + sizeof(arg);
-#else
-	const auto loading_thread_func_address = arg.LoadLibraryW;
-#endif
 
 	// Write thread entry point function and 'LoadLibrary' call argument to target application
 	if (load_param == nullptr
 		|| !WriteProcessMemory(remote_process, load_param, &arg, sizeof(arg), nullptr)
-#if RESHADE_LOADING_THREAD_FUNC
 		|| !WriteProcessMemory(remote_process, loading_thread_func_address, loading_thread_func, loading_thread_func_size, nullptr)
-#endif
 		)
 	{
 		wprintf(L"\nFailed to allocate and write 'LoadLibrary' argument in target application!\n");
@@ -224,23 +209,14 @@ int wmain(int argc, wchar_t *argv[])
 	// Thread thread exit code will contain the module handle
 	if (DWORD exit_code;
 		GetExitCodeThread(load_thread, &exit_code) &&
-#if RESHADE_LOADING_THREAD_FUNC
 		exit_code == ERROR_SUCCESS)
-#else
-		exit_code != NULL)
-#endif
 	{
 		wprintf(L"Succeeded!\n");
 		return 0;
 	}
 	else
 	{
-#if RESHADE_LOADING_THREAD_FUNC
-		wprintf(L"\nFailed to load ReShade in target application! Error code is 0x%x.\n", exit_code);
+		wprintf(L"\nFailed to load DLL within target application, error code 0x%x.\n", exit_code);
 		return exit_code;
-#else
-		wprintf(L"\nFailed to load ReShade in target application!\n");
-		return ERROR_MOD_NOT_FOUND;
-#endif
 	}
 }
