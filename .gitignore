@@ -1,0 +1,10 @@
+# Ignore everything by default
+/*
+
+# General stuff
+!.gitignore
+!LICENSE
+!injector_native/
+injector_native/.vs/
+injector_native/InjectorNative/
+injector_native/x64/
